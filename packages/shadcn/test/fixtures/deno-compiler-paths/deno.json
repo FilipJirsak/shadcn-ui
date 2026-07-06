@@ -1,0 +1,11 @@
+{
+  "imports": {
+    "@/components/*": "./src/components/*"
+  },
+  "compilerOptions": {
+    "paths": {
+      "@/components/*": ["./should-be-ignored/*"],
+      "@/lib/*": ["./src/lib/*"]
+    }
+  }
+}

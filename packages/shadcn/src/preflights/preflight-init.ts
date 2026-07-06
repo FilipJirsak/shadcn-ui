@@ -1,6 +1,7 @@
 import path from "path"
 import { initOptionsSchema } from "@/src/commands/init"
 import { SHADCN_URL } from "@/src/registry/constants"
+import { isDenoProject } from "@/src/utils/deno-config"
 import * as ERRORS from "@/src/utils/errors"
 import {
   formatMonorepoMessage,
@@ -20,10 +21,13 @@ export async function preFlightInit(
   const errors: Record<string, boolean> = {}
 
   // Ensure target directory exists.
-  // Check for empty project. We assume if no package.json exists, the project is empty.
+  // Check for empty project. We assume the project is empty if it has
+  // neither a package.json nor a Deno config (deno.json/deno.jsonc), since
+  // native Deno projects don't have a package.json.
   if (
     !fs.existsSync(options.cwd) ||
-    !fs.existsSync(path.resolve(options.cwd, "package.json"))
+    (!fs.existsSync(path.resolve(options.cwd, "package.json")) &&
+      !isDenoProject(options.cwd))
   ) {
     errors[ERRORS.MISSING_DIR_OR_EMPTY_PROJECT] = true
     return {

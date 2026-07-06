@@ -1,0 +1,12 @@
+{
+  "imports": {
+    "@/*": "./src/*",
+    "react": "npm:react@^19.0.0",
+    "react-dom": "npm:react-dom@^19.0.0",
+    "tailwindcss": "npm:tailwindcss@^4.0.0"
+  },
+  "compilerOptions": {
+    "jsx": "react-jsx"
+  },
+  "nodeModulesDir": "auto"
+}

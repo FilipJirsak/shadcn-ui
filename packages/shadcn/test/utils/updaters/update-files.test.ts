@@ -1,8 +1,8 @@
 import { existsSync, promises as fs } from "fs"
 import path from "path"
-import { afterAll, afterEach, describe, expect, test, vi } from "vitest"
 import prompts from "prompts"
 import { Project } from "ts-morph"
+import { afterAll, afterEach, describe, expect, test, vi } from "vitest"
 
 import { getConfig } from "../../../src/utils/get-config"
 import {
@@ -1263,11 +1263,15 @@ return <div>Hello World</div>
       writeFileMock.mockImplementation(fsModuleActual.promises.writeFile as any)
 
       await fsActual.rm(tempDir, { recursive: true, force: true })
-      await fsActual.mkdir(path.join(tempDir, "src", "app"), { recursive: true })
+      await fsActual.mkdir(path.join(tempDir, "src", "app"), {
+        recursive: true,
+      })
       await fsActual.mkdir(path.join(tempDir, "src", "hooks"), {
         recursive: true,
       })
-      await fsActual.mkdir(path.join(tempDir, "src", "lib"), { recursive: true })
+      await fsActual.mkdir(path.join(tempDir, "src", "lib"), {
+        recursive: true,
+      })
 
       await fsActual.writeFile(
         path.join(tempDir, "package.json"),
@@ -1388,7 +1392,9 @@ export function ExampleCard() {
       expect(componentContents).not.toContain(`from "#hooks/use-thing"`)
     } finally {
       writeFileMock.mockResolvedValue(undefined)
-      await fsActual.rm(tempDir, { recursive: true, force: true }).catch(() => {})
+      await fsActual
+        .rm(tempDir, { recursive: true, force: true })
+        .catch(() => {})
     }
   })
 
@@ -1536,7 +1542,115 @@ export function Button() {
       expect(vi.mocked(prompts)).not.toHaveBeenCalled()
     } finally {
       writeFileMock.mockResolvedValue(undefined)
-      await fsActual.rm(tempDir, { recursive: true, force: true }).catch(() => {})
+      await fsActual
+        .rm(tempDir, { recursive: true, force: true })
+        .catch(() => {})
+    }
+  })
+
+  test("should add file extensions to aliased imports for native Deno projects", async () => {
+    const tempDir = path.join(
+      path.resolve(__dirname, "../../fixtures"),
+      "temp-deno-import-extensions"
+    )
+    const fsActual = (await vi.importActual(
+      "fs/promises"
+    )) as typeof import("fs/promises")
+    const fsModuleActual = (await vi.importActual("fs")) as typeof import("fs")
+    const writeFileMock = fs.writeFile as any
+
+    try {
+      writeFileMock.mockImplementation(fsModuleActual.promises.writeFile as any)
+
+      await fsActual.rm(tempDir, { recursive: true, force: true })
+      await fsActual.mkdir(path.join(tempDir, "src", "lib"), {
+        recursive: true,
+      })
+
+      // No package.json, no tsconfig.json: a native Deno project only has
+      // deno.json(c) for its import map.
+      await fsActual.writeFile(
+        path.join(tempDir, "deno.json"),
+        JSON.stringify({ imports: { "@/*": "./src/*" } }, null, 2),
+        "utf-8"
+      )
+
+      await fsActual.writeFile(
+        path.join(tempDir, "components.json"),
+        JSON.stringify(
+          {
+            $schema: "https://ui.shadcn.com/schema.json",
+            style: "new-york",
+            rsc: false,
+            tsx: true,
+            tailwind: {
+              config: "",
+              css: "src/index.css",
+              // Empty so updateFiles skips the network call to fetch base
+              // color presets, keeping this test hermetic.
+              baseColor: "",
+              cssVariables: true,
+            },
+            aliases: {
+              components: "@/components",
+              ui: "@/components/ui",
+              lib: "@/lib",
+              utils: "@/lib/utils",
+            },
+          },
+          null,
+          2
+        ),
+        "utf-8"
+      )
+
+      await fsActual.writeFile(
+        path.join(tempDir, "src", "index.css"),
+        '@import "tailwindcss";\n',
+        "utf-8"
+      )
+
+      await fsActual.writeFile(
+        path.join(tempDir, "src", "lib", "utils.ts"),
+        "export function cn(...inputs: unknown[]) {\n  return inputs\n}\n",
+        "utf-8"
+      )
+
+      const config = await getConfig(tempDir)
+      if (!config) {
+        throw new Error("Failed to get config")
+      }
+
+      const buttonFile = {
+        path: "registry/default/ui/button.tsx",
+        type: "registry:ui" as const,
+        content: `import { cn } from "@/lib/utils"
+
+export function Button() {
+  return <button>{cn("button")}</button>
+}
+`,
+      }
+
+      await updateFiles([buttonFile], config, {
+        overwrite: true,
+        silent: true,
+      })
+
+      const written = await fsActual.readFile(
+        path.join(tempDir, "src", "components", "ui", "button.tsx"),
+        "utf-8"
+      )
+
+      // Deno needs the full file extension in specifiers unless
+      // `--unstable-sloppy-imports` is set — the CLI must not emit
+      // extension-less aliased imports for native Deno projects.
+      expect(written).toContain(`from "@/lib/utils.ts"`)
+    } finally {
+      writeFileMock.mockResolvedValue(undefined)
+      await fsActual
+        .rm(tempDir, { recursive: true, force: true })
+        .catch(() => {})
     }
   })
 
@@ -2566,7 +2680,10 @@ describe("toAliasedImport", () => {
     const config = {
       resolvedPaths: {
         cwd: path.resolve(__dirname, "../../fixtures/config-imports"),
-        hooks: path.resolve(__dirname, "../../fixtures/config-imports/src/hooks"),
+        hooks: path.resolve(
+          __dirname,
+          "../../fixtures/config-imports/src/hooks"
+        ),
       },
       aliases: {
         hooks: "#hooks",
@@ -2600,5 +2717,61 @@ describe("toAliasedImport", () => {
     }
 
     expect(toAliasedImport(filePath, config, projectInfo)).toBe("#utils")
+  })
+
+  test("should preserve extensions for deno import map aliases that target bare wildcards", () => {
+    const filePath = "src/components/ui/button.tsx"
+    const config = {
+      resolvedPaths: {
+        cwd: path.resolve(__dirname, "../../fixtures/with-deno-imports"),
+        components: path.resolve(
+          __dirname,
+          "../../fixtures/with-deno-imports/src/components"
+        ),
+        ui: path.resolve(
+          __dirname,
+          "../../fixtures/with-deno-imports/src/components/ui"
+        ),
+      },
+      aliases: {
+        components: "@/components",
+        ui: "@/components/ui",
+      },
+    }
+    const projectInfo = {
+      aliasPrefix: "@",
+    }
+
+    expect(toAliasedImport(filePath, config, projectInfo)).toBe(
+      "@/components/ui/button.tsx"
+    )
+  })
+
+  test("should fall back to the directory alias when a deno alias resolves through a wildcard", () => {
+    const filePath = "src/lib/utils.ts"
+    const config = {
+      resolvedPaths: {
+        cwd: path.resolve(__dirname, "../../fixtures/deno-root-imports"),
+        lib: path.resolve(
+          __dirname,
+          "../../fixtures/deno-root-imports/src/lib"
+        ),
+        utils: path.resolve(
+          __dirname,
+          "../../fixtures/deno-root-imports/src/lib/utils.ts"
+        ),
+      },
+      aliases: {
+        lib: "@/lib",
+        utils: "@/lib/utils",
+      },
+    }
+    const projectInfo = {
+      aliasPrefix: "@",
+    }
+
+    expect(toAliasedImport(filePath, config, projectInfo)).toBe(
+      "@/lib/utils.ts"
+    )
   })
 })

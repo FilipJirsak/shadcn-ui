@@ -1,0 +1,9 @@
+{
+  "imports": {
+    "@/components/*": "./src/components/*",
+    "@/components-ext/*": "./src/components/*.tsx",
+    "@/hooks": "./src/hooks/index.ts",
+    "@/utils": "./src/lib/utils.ts",
+    "react": "npm:react@^19.0.0"
+  }
+}

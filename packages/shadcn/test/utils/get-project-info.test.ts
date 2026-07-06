@@ -2,7 +2,9 @@ import { promises as fs } from "fs"
 import path from "path"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 
+import { getShadcnRegistryIndex } from "../../src/registry/api"
 import { FRAMEWORKS } from "../../src/utils/frameworks"
+import { getConfig, resolveConfigPaths } from "../../src/utils/get-config"
 import {
   getFrameworkVersion,
   getProjectComponents,
@@ -202,6 +204,20 @@ describe("get project info", async () => {
         aliasPrefix: null,
       },
     },
+    {
+      name: "vite-deno",
+      type: {
+        framework: FRAMEWORKS["vite"],
+        isSrcDir: true,
+        isRSC: false,
+        isTsx: true,
+        tailwindConfigFile: null,
+        tailwindCssFile: "src/index.css",
+        tailwindVersion: "v4",
+        frameworkVersion: null,
+        aliasPrefix: "@",
+      },
+    },
   ])(`getProjectType($name) -> $type`, async ({ name, type }) => {
     expect(
       await getProjectInfo(
@@ -342,16 +358,11 @@ describe("getFrameworkVersion", () => {
   })
 })
 
-import { getShadcnRegistryIndex } from "../../src/registry/api"
-import { getConfig, resolveConfigPaths } from "../../src/utils/get-config"
-
 describe("getProjectComponents", () => {
   let tmpDir: string
 
   beforeEach(async () => {
-    tmpDir = await fs.mkdtemp(
-      path.join(process.env.TMPDIR || "/tmp", "test-")
-    )
+    tmpDir = await fs.mkdtemp(path.join(process.env.TMPDIR || "/tmp", "test-"))
   })
 
   afterEach(async () => {

@@ -1,3 +1,5 @@
+import { isDenoProject } from "@/src/utils/deno-config"
+import { resolveDenoImport } from "@/src/utils/deno-imports"
 import { getPatternWildcardValue } from "@/src/utils/import-matcher"
 import {
   resolvePackageImport,
@@ -8,7 +10,11 @@ import { createMatchPath, type ConfigLoaderSuccessResult } from "tsconfig-paths"
 
 export type ResolvedImport = {
   path: string
-  source: "tsconfig_paths" | "package_imports" | "workspace_package_exports"
+  source:
+    | "tsconfig_paths"
+    | "package_imports"
+    | "workspace_package_exports"
+    | "deno_import_map"
   matchedAlias: string
   matchedTarget: string
   emitMode: ImportEmitMode
@@ -51,6 +57,23 @@ export async function resolveImportWithMetadata(
       matchedTarget: workspaceResolved.matchedTarget,
       emitMode: workspaceResolved.emitMode,
     } satisfies ResolvedImport
+  }
+
+  // Native Deno projects have no tsconfig.json/jsconfig.json, so aliases are
+  // resolved from deno.json(c) instead (its `imports` map and/or
+  // `compilerOptions.paths`).
+  if (cwd && isDenoProject(cwd)) {
+    const denoResolved = resolveDenoImport(importPath, cwd)
+
+    if (denoResolved) {
+      return {
+        path: denoResolved.path,
+        source: "deno_import_map",
+        matchedAlias: denoResolved.matchedAlias,
+        matchedTarget: denoResolved.matchedTarget,
+        emitMode: denoResolved.emitMode,
+      } satisfies ResolvedImport
+    }
   }
 
   return resolveFromTsconfigPaths(importPath, config)

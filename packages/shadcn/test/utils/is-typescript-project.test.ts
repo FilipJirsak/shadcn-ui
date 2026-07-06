@@ -29,6 +29,10 @@ describe("is TypeScript project", async () => {
       name: "next-app-js",
       result: false,
     },
+    {
+      name: "vite-deno",
+      result: true,
+    },
   ])(`isTypeScriptProject($name) -> $result`, async ({ name, result }) => {
     expect(
       await isTypeScriptProject(
