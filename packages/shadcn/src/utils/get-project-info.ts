@@ -3,6 +3,8 @@ import path from "path"
 import { getShadcnRegistryIndex } from "@/src/registry/api"
 import { SHADCN_URL } from "@/src/registry/constants"
 import { rawConfigSchema } from "@/src/schema"
+import { getDenoDependencyVersion, isDenoProject } from "@/src/utils/deno-config"
+import { getDenoImportPrefix } from "@/src/utils/deno-imports"
 import { Framework, FRAMEWORKS } from "@/src/utils/frameworks"
 import { Config, getConfig, resolveConfigPaths } from "@/src/utils/get-config"
 import { getPackageInfo } from "@/src/utils/get-package-info"
@@ -10,6 +12,7 @@ import {
   getPackageImportAliases,
   getPackageImportPrefix,
 } from "@/src/utils/package-imports"
+import { parseJsonc } from "@/src/utils/parse-jsonc"
 import fg from "fast-glob"
 import fs from "fs-extra"
 import { loadConfig } from "tsconfig-paths"
@@ -230,20 +233,18 @@ export async function getTailwindVersion(
     return "v4"
   }
 
-  if (
-    !packageInfo?.dependencies?.tailwindcss &&
-    !packageInfo?.devDependencies?.tailwindcss
-  ) {
+  // Deno projects declare npm dependencies in deno.json(c)'s import map
+  // rather than package.json.
+  const tailwindVersionSpec =
+    packageInfo?.dependencies?.tailwindcss ??
+    packageInfo?.devDependencies?.tailwindcss ??
+    (isDenoProject(cwd) ? getDenoDependencyVersion(cwd, "tailwindcss") : null)
+
+  if (tailwindVersionSpec === null || tailwindVersionSpec === undefined) {
     return null
   }
 
-  if (
-    /^(?:\^|~)?3(?:\.\d+)*(?:-.*)?$/.test(
-      packageInfo?.dependencies?.tailwindcss ||
-        packageInfo?.devDependencies?.tailwindcss ||
-        ""
-    )
-  ) {
+  if (/^(?:\^|~)?3(?:\.\d+)*(?:-.*)?$/.test(tailwindVersionSpec)) {
     return "v3"
   }
 
@@ -310,7 +311,9 @@ export async function getTsConfigAliasPrefix(cwd: string) {
       : (await getTsConfig(cwd))?.compilerOptions.paths
 
   if (!paths || !Object.entries(paths).length) {
-    return null
+    // Native Deno projects have no tsconfig.json/jsconfig.json. Fall back to
+    // deno.json(c)'s import map / compilerOptions.paths.
+    return isDenoProject(cwd) ? getDenoImportPrefix(cwd) : null
   }
 
   // This assume that the first alias is the prefix.
@@ -343,9 +346,14 @@ export async function getProjectAliasInfo(cwd: string) {
   }
 
   if (tsConfigAliasPrefix) {
+    // getTsConfigAliasPrefix only falls back to deno.json(c) when no
+    // tsconfig.json/jsconfig.json paths were found, so if this is a Deno
+    // project the prefix necessarily came from there.
     return {
       prefix: tsConfigAliasPrefix,
-      source: "tsconfig_paths" as const,
+      source: isDenoProject(cwd)
+        ? ("deno_import_map" as const)
+        : ("tsconfig_paths" as const),
     }
   }
 
@@ -369,7 +377,8 @@ export async function isTypeScriptProject(cwd: string) {
     ignore: PROJECT_SHARED_IGNORE,
   })
 
-  return files.length > 0
+  // Deno runs TypeScript natively and doesn't need a tsconfig.json to do so.
+  return files.length > 0 || isDenoProject(cwd)
 }
 
 export async function getTsConfig(cwd: string) {
@@ -387,7 +396,7 @@ export async function getTsConfig(cwd: string) {
     let parsed
 
     try {
-      parsed = JSON.parse(stripJsonCommentsAndTrailingCommas(contents))
+      parsed = parseJsonc(contents)
     } catch {
       continue
     }
@@ -402,122 +411,6 @@ export async function getTsConfig(cwd: string) {
   }
 
   return null
-}
-
-function stripJsonCommentsAndTrailingCommas(value: string) {
-  let result = ""
-  let inString = false
-  let escaped = false
-
-  for (let index = 0; index < value.length; index++) {
-    const current = value[index]
-    const next = value[index + 1]
-
-    if (inString) {
-      result += current
-
-      if (escaped) {
-        escaped = false
-        continue
-      }
-
-      if (current === "\\") {
-        escaped = true
-        continue
-      }
-
-      if (current === '"') {
-        inString = false
-      }
-
-      continue
-    }
-
-    if (current === '"') {
-      inString = true
-      result += current
-      continue
-    }
-
-    if (current === "/" && next === "/") {
-      while (index < value.length && value[index] !== "\n") {
-        index++
-      }
-
-      if (index < value.length) {
-        result += value[index]
-      }
-
-      continue
-    }
-
-    if (current === "/" && next === "*") {
-      index += 2
-
-      while (index < value.length) {
-        if (value[index] === "*" && value[index + 1] === "/") {
-          index++
-          break
-        }
-
-        if (value[index] === "\n") {
-          result += "\n"
-        }
-
-        index++
-      }
-
-      continue
-    }
-
-    if (current === ",") {
-      let nextIndex = index + 1
-
-      while (nextIndex < value.length) {
-        while (/\s/.test(value[nextIndex] ?? "")) {
-          nextIndex++
-        }
-
-        if (value[nextIndex] === "/" && value[nextIndex + 1] === "/") {
-          nextIndex += 2
-
-          while (
-            nextIndex < value.length &&
-            value[nextIndex] !== "\n" &&
-            value[nextIndex] !== "\r"
-          ) {
-            nextIndex++
-          }
-
-          continue
-        }
-
-        if (value[nextIndex] === "/" && value[nextIndex + 1] === "*") {
-          nextIndex += 2
-
-          while (
-            nextIndex < value.length &&
-            !(value[nextIndex] === "*" && value[nextIndex + 1] === "/")
-          ) {
-            nextIndex++
-          }
-
-          nextIndex += 2
-          continue
-        }
-
-        break
-      }
-
-      if (value[nextIndex] === "}" || value[nextIndex] === "]") {
-        continue
-      }
-    }
-
-    result += current
-  }
-
-  return result
 }
 
 export async function getProjectConfig(

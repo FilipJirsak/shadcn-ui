@@ -108,6 +108,28 @@ describe("preFlightInit", () => {
     expect(mockedLogger.error).not.toHaveBeenCalled()
   })
 
+  test("accepts native Deno projects that have no package.json", async () => {
+    mockedExistsSync.mockImplementation((filePath: string) => {
+      if (filePath.endsWith("components.json")) return false
+      if (filePath.endsWith("package.json")) return false
+      if (filePath.endsWith("deno.json")) return true
+      return true
+    })
+    mockedGetProjectInfo.mockResolvedValue({
+      ...baseProjectInfo,
+      aliasPrefix: "@",
+    })
+
+    const result = await preFlightInit({
+      ...baseOptions,
+      cwd: "/tmp/deno-project",
+    })
+
+    expect(result.errors).toEqual({})
+    expect(result.projectInfo?.aliasPrefix).toBe("@")
+    expect(mockedLogger.error).not.toHaveBeenCalled()
+  })
+
   test("reports missing aliases for tsconfig paths and package imports", async () => {
     mockedExistsSync.mockImplementation((filePath: string) => {
       return !filePath.endsWith("components.json")

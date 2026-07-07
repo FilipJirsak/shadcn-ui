@@ -39,6 +39,10 @@ describe("get ts config alias prefix", async () => {
       name: "vite-root-paths",
       prefix: "@",
     },
+    {
+      name: "vite-deno",
+      prefix: "@",
+    },
   ])(`getTsConfigAliasPrefix($name) -> $prefix`, async ({ name, prefix }) => {
     expect(
       await getTsConfigAliasPrefix(
@@ -60,6 +64,28 @@ describe("get ts config alias prefix", async () => {
             "paths": {
               "@/*": ["./src/*"], // trailing comments are valid JSONC.
             },
+          },
+        }
+        `,
+        "utf8"
+      )
+
+      expect(await getTsConfigAliasPrefix(cwd)).toBe("@")
+    } finally {
+      await fs.remove(cwd)
+    }
+  })
+
+  test("parses JSONC deno.jsonc configs with comments for native Deno projects", async () => {
+    const cwd = await fs.mkdtemp(path.join(tmpdir(), "shadcn-jsonc-deno-"))
+
+    try {
+      await fs.writeFile(
+        path.join(cwd, "deno.jsonc"),
+        `{
+          // deno.jsonc supports comments, unlike plain deno.json.
+          "imports": {
+            "@/": "./src/", // trailing comments are valid JSONC.
           },
         }
         `,

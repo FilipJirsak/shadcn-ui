@@ -4,6 +4,8 @@ import path, { basename } from "path"
 import { getRegistryBaseColor } from "@/src/registry/api"
 import { RegistryItem, registryItemFileSchema } from "@/src/schema"
 import { isContentSame } from "@/src/utils/compare"
+import { getDenoFallbackTsConfig, isDenoProject } from "@/src/utils/deno-config"
+import { resolveDenoImport } from "@/src/utils/deno-imports"
 import {
   findExistingEnvFile,
   getNewEnvKeys,
@@ -14,6 +16,7 @@ import {
 import { Config } from "@/src/utils/get-config"
 import { getProjectInfo, ProjectInfo } from "@/src/utils/get-project-info"
 import { highlighter } from "@/src/utils/highlighter"
+import type { ImportResolutionMatch } from "@/src/utils/import-matcher"
 import { logger } from "@/src/utils/logger"
 import { resolvePackageImport } from "@/src/utils/package-imports"
 import {
@@ -43,6 +46,20 @@ const NON_ALIAS_RESOLVED_PATH_KEYS = new Set(["tailwindConfig", "tailwindCss"])
 const TARGET_ALIAS_KEYS = ["components", "ui", "lib", "hooks"] as const
 
 type TargetAliasKey = (typeof TARGET_ALIAS_KEYS)[number]
+
+// Native Deno projects have no tsconfig.json/jsconfig.json for tsconfig-paths
+// to load. Alias resolution for those projects goes through
+// `resolveDenoImport` instead (see resolve-import.ts), so this just gives
+// callers a "success" result to unblock on.
+function loadImportResolutionConfig(cwd: string) {
+  const tsConfig = loadConfig(cwd)
+
+  if (tsConfig.resultType === "failed") {
+    return getDenoFallbackTsConfig(cwd) ?? tsConfig
+  }
+
+  return tsConfig
+}
 
 export async function updateFiles(
   files: RegistryItem["files"],
@@ -84,7 +101,7 @@ export async function updateFiles(
       ? getRegistryBaseColor(config.tailwind.baseColor)
       : Promise.resolve(undefined),
   ])
-  const tsConfig = loadConfig(config.resolvedPaths.cwd)
+  const tsConfig = loadImportResolutionConfig(config.resolvedPaths.cwd)
   const plannedFilePaths = getPlannedFilePaths(
     options.plannedFiles ?? files,
     config,
@@ -606,7 +623,7 @@ async function resolveImports(
     compilerOptions: {},
   })
   const projectInfo = await getProjectInfo(config.resolvedPaths.cwd)
-  const tsConfig = loadConfig(config.resolvedPaths.cwd)
+  const tsConfig = loadImportResolutionConfig(config.resolvedPaths.cwd)
   const updatedFiles = []
 
   if (!projectInfo || tsConfig.resultType === "failed") {
@@ -911,19 +928,24 @@ export function toAliasedImport(
       const normalizedRoot = path.normalize(root)
 
       if (abs === normalizedRoot) {
-        // Only allow exact-equality match for true exact-key package imports
+        // Only allow exact-equality match for true exact-key mapped imports
         // (e.g. `#utils` → `./src/lib/utils.ts`). Path-style aliases that
-        // resolve through a wildcard (e.g. `#lib/utils` via `#lib/*`) must
-        // fall back to the directory alias so the wildcard's emit-mode
-        // (preserve/strip extension) is honored.
+        // resolve through a wildcard (e.g. `#lib/utils` via `#lib/*`, or a
+        // Deno `@/lib/utils` via `@/*`) must fall back to the directory
+        // alias so the wildcard's emit-mode (preserve/strip extension) is
+        // honored.
         const aliasValue = config.aliases[key as keyof typeof config.aliases]
-        if (typeof aliasValue !== "string" || !aliasValue.startsWith("#")) {
+        if (typeof aliasValue !== "string") {
           return true
         }
-        const resolved = resolvePackageImport(
-          aliasValue,
-          config.resolvedPaths.cwd
-        )
+        const isDeno =
+          !aliasValue.startsWith("#") && isDenoProject(config.resolvedPaths.cwd)
+        if (!aliasValue.startsWith("#") && !isDeno) {
+          return true
+        }
+        const resolved = isDeno
+          ? resolveDenoImport(aliasValue, config.resolvedPaths.cwd)
+          : resolvePackageImport(aliasValue, config.resolvedPaths.cwd)
         return resolved !== null && !resolved.matchedAlias.includes("*")
       }
 
@@ -949,18 +971,17 @@ export function toAliasedImport(
     return null
   }
 
-  if (aliasBase.startsWith("#")) {
-    const packageImport = resolvePackageImport(
-      aliasBase,
-      config.resolvedPaths.cwd
-    )
+  const mappedImport = aliasBase.startsWith("#")
+    ? resolvePackageImport(aliasBase, config.resolvedPaths.cwd)
+    : isDenoProject(config.resolvedPaths.cwd)
+      ? resolveDenoImport(aliasBase, config.resolvedPaths.cwd)
+      : null
 
-    if (packageImport) {
-      return (
-        toPackageImport(aliasBase, rel, packageImport) ??
-        (importerPath ? toRelativeImport(importerPath, abs) : null)
-      )
-    }
+  if (mappedImport) {
+    return (
+      toPackageImport(aliasBase, rel, mappedImport) ??
+      (importerPath ? toRelativeImport(importerPath, abs) : null)
+    )
   }
 
   // 3️⃣ Strip code-file extensions, keep others (css, json, etc.)
@@ -986,9 +1007,7 @@ export function toAliasedImport(
 function toPackageImport(
   aliasBase: string,
   relativePath: string,
-  packageImport: ReturnType<typeof resolvePackageImport> extends infer T
-    ? Exclude<T, null>
-    : never
+  packageImport: ImportResolutionMatch
 ) {
   const ext = path.posix.extname(relativePath)
   const keepExt =

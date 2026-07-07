@@ -1,0 +1,6 @@
+{
+  // deno.jsonc supports comments.
+  "imports": {
+    "@/*": "./src/*", // trailing comments are valid JSONC.
+  },
+}

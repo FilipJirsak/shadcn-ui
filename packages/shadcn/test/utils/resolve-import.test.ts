@@ -2,6 +2,7 @@ import path from "path"
 import { loadConfig, type ConfigLoaderSuccessResult } from "tsconfig-paths"
 import { describe, expect, test } from "vitest"
 
+import { resolveDenoImport } from "../../src/utils/deno-imports"
 import { resolvePackageImport } from "../../src/utils/package-imports"
 import {
   isLocalAliasImport,
@@ -233,5 +234,82 @@ describe("resolve workspace package exports", () => {
     expect(isLocalAliasImport("@workspace/ui/components/button", "#")).toBe(
       false
     )
+  })
+})
+
+describe("resolve deno import map", () => {
+  const cwd = path.resolve(__dirname, "../fixtures/with-deno-imports")
+  const config = {
+    absoluteBaseUrl: cwd,
+    paths: {},
+    cwd,
+  }
+
+  test("resolves wildcard imports that preserve extensions", async () => {
+    const result = await resolveImportWithMetadata(
+      "@/components/button.tsx",
+      config
+    )
+
+    expect(result).toEqual({
+      path: path.resolve(cwd, "src/components/button.tsx"),
+      source: "deno_import_map",
+      matchedAlias: "@/components/*",
+      matchedTarget: "./src/components/*",
+      emitMode: "preserve_extension",
+    })
+  })
+
+  test("resolves wildcard imports that strip extensions", async () => {
+    const result = await resolveImportWithMetadata(
+      "@/components-ext/button",
+      config
+    )
+
+    expect(result).toEqual({
+      path: path.resolve(cwd, "src/components/button.tsx"),
+      source: "deno_import_map",
+      matchedAlias: "@/components-ext/*",
+      matchedTarget: "./src/components/*.tsx",
+      emitMode: "strip_extension",
+    })
+  })
+
+  test("resolves the root alias for wildcard deno imports", async () => {
+    expect(await resolveImport("@/components", config)).toEqual(
+      path.resolve(cwd, "src/components")
+    )
+  })
+
+  test("resolves exact deno import map entries", async () => {
+    expect(await resolveImport("@/hooks", config)).toEqual(
+      path.resolve(cwd, "src/hooks/index.ts")
+    )
+
+    expect(await resolveImport("@/utils", config)).toEqual(
+      path.resolve(cwd, "src/lib/utils.ts")
+    )
+  })
+
+  test("ignores npm: specifiers in the import map", () => {
+    expect(resolveDenoImport("react", cwd)).toBeNull()
+  })
+
+  test("falls back to tsconfig paths when the import map does not match", async () => {
+    expect(
+      await resolveImportWithMetadata("~/components/ui", {
+        absoluteBaseUrl: cwd,
+        cwd,
+        paths: {
+          "~/*": ["./other/*"],
+        },
+      })
+    ).toEqual({
+      path: path.resolve(cwd, "other/components/ui"),
+      source: "tsconfig_paths",
+      matchedAlias: "~/*",
+      matchedTarget: "./other/components/ui",
+      emitMode: "strip_extension",
+    })
   })
 })

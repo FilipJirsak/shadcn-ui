@@ -5,6 +5,7 @@ import { configWithDefaults } from "@/src/registry/config"
 import { resolveRegistryTree } from "@/src/registry/resolver"
 import { registryResolvedItemsTreeSchema } from "@/src/schema"
 import { isContentSame } from "@/src/utils/compare"
+import { getDenoFallbackTsConfig } from "@/src/utils/deno-config"
 import { isEnvFile } from "@/src/utils/env-helpers"
 import { getSupportedFontMarkers } from "@/src/utils/font-markers"
 import type { Config } from "@/src/utils/get-config"
@@ -153,6 +154,9 @@ async function processFiles(
     tsConfig = loadConfig(config.resolvedPaths.cwd)
   } catch {
     tsConfig = { resultType: "failed" } as ReturnType<typeof loadConfig>
+  }
+  if (tsConfig.resultType === "failed") {
+    tsConfig = getDenoFallbackTsConfig(config.resolvedPaths.cwd) ?? tsConfig
   }
   const project = new Project({
     compilerOptions: {},

@@ -1,0 +1,8 @@
+{
+  "imports": {
+    "@/*": "./src/*",
+    "tailwindcss": "npm:tailwindcss@^3.4.0",
+    "@radix-ui/react-slot": "npm:@radix-ui/react-slot@^1.1.0",
+    "clsx": "npm:clsx"
+  }
+}

@@ -5,6 +5,7 @@ import {
   rawConfigSchema,
   workspaceConfigSchema,
 } from "@/src/schema"
+import { getDenoFallbackTsConfig } from "@/src/utils/deno-config"
 import { getProjectInfo } from "@/src/utils/get-project-info"
 import { highlighter } from "@/src/utils/highlighter"
 import { resolveImportWithMetadata } from "@/src/utils/resolve-import"
@@ -53,8 +54,14 @@ export async function resolveConfigPaths(
     ...(config.registries || {}),
   }
 
-  // Read tsconfig.json.
-  const tsConfig = await loadConfig(cwd)
+  // Read tsconfig.json. Native Deno projects have no tsconfig.json/jsconfig.json,
+  // so fall back to deno.json(c) — alias resolution for those goes through
+  // `resolveDenoImport` (see resolve-import.ts).
+  let tsConfig = await loadConfig(cwd)
+
+  if (tsConfig.resultType === "failed") {
+    tsConfig = getDenoFallbackTsConfig(cwd) ?? tsConfig
+  }
 
   if (tsConfig.resultType === "failed") {
     throw new Error(
